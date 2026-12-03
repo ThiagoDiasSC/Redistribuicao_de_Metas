@@ -31,6 +31,38 @@
     .tab-btn.tab-export { background: #157347; color: white; border-color: #157347; }
     .tab-btn.tab-export:hover { background: #115c38; }
 
+    /* Campos de Totais entre Seleção de Revenda e Distribuição */
+    .totais-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .total-box {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-left: 4px solid #006633;
+      border-radius: 8px;
+      padding: 12px 14px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .total-box-nome {
+      font-size: 12px;
+      font-weight: 700;
+      color: #495057;
+    }
+
+    .total-box-valor {
+      font-size: 18px;
+      font-weight: 800;
+      color: #006633;
+    }
+
     .card { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
     .table-container { overflow-x: auto; margin-top: 15px; border: 1px solid #e0e0e0; border-radius: 6px; position: relative; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
@@ -150,6 +182,34 @@
       <!-- Inserido via JavaScript -->
     </div>
 
+    <!-- Campos de Totais (Nome e Valor) -->
+    <div class="totais-grid" id="totaisRevendaGrid">
+      <div class="total-box">
+        <span class="total-box-nome">Meta Total Long Neck</span>
+        <span class="total-box-valor" id="val-meta-long-neck">0</span>
+      </div>
+      <div class="total-box">
+        <span class="total-box-nome">Meta Total CRAFT</span>
+        <span class="total-box-valor" id="val-meta-craft">0</span>
+      </div>
+      <div class="total-box">
+        <span class="total-box-nome">Meta Total NAB</span>
+        <span class="total-box-valor" id="val-meta-nab">0</span>
+      </div>
+      <div class="total-box">
+        <span class="total-box-nome">Meta total PRAYA</span>
+        <span class="total-box-valor" id="val-meta-praya">0</span>
+      </div>
+      <div class="total-box">
+        <span class="total-box-nome">Meta Total RGB HL</span>
+        <span class="total-box-valor" id="val-meta-rgb-hl">0</span>
+      </div>
+      <div class="total-box">
+        <span class="total-box-nome">Total Meta HL</span>
+        <span class="total-box-valor" id="val-total-meta-hl">0</span>
+      </div>
+    </div>
+
     <div class="card">
       <div id="loading" class="loading">Carregando metas...</div>
       
@@ -212,6 +272,52 @@
     let dadosAtuais = null;
     let dadosExportacaoGlobal = null;
 
+    // Materiais considerados no cálculo de Meta Total Long Neck
+    const MATERIAIS_LONG_NECK = ['904781', '903478', '903996', '904994', '905573'];
+
+    // Materiais considerados no cálculo de Meta Total CRAFT
+    const MATERIAIS_CRAFT = [
+      '900106', '900109', '900112', '900115', '900118', '900121', '900124', '900127', '900130', '900133',
+      '900500', '118306', '902261', '901162', '902242', '902479', '902832', '902833', '903219', '903372',
+      '903651', '232642', '904742', '900434', '900440', '900443', '900449', '900455', '900458', '900479',
+      '900482', '900485', '900503', '903142', '900486', '900489', '900492', '902881', '905001', '905002',
+      '905373', '904641', '904602', '903849', '903847', '903851', '903850', '903901', '905411', '903822',
+      '903821', '903823', '904192', '904193', '904451', '904441', '904782', '904743', '905372', '905422',
+      '900431', '900437', '900446', '900452', '902864', '902871', '902011', '903081', '900189', '900192',
+      '902831', '902923', '903221', '903841', '903949', '903950', '903961', '902928', '903178', '903538',
+      '903731', '904711', '904611', '900190', '900193', '903842', '902929', '903179', '634957'
+    ];
+
+    // Materiais considerados no cálculo de Meta Total NAB
+    const MATERIAIS_NAB = [
+      '405729', '405895', '405591', '405885', '405902', '900320', '900350', '902461', '902635', '902638',
+      '902634', '903015', '903798', '903800', '903801', '903802', '903803', '675065', '674963', '674964',
+      '405530', '903318', '902093', '903781', '903931', '900351', '900525', '903273', '903274', '903722',
+      '903711', '900341', '902321', '902323', '902761', '903769', '903832', '903792', '903791', '903796',
+      '903793', '903795', '903797', '903942', '903944', '904496', '905282', '905283', '900794', '900015',
+      '900026', '900023', '900032', '900020', '900029', '902641', '902630', '419440', '418637', '900797',
+      '900800', '684597', '684582', '900564', '900570', '900576', '900582', '900944', '900947', '900362',
+      '900368', '900374', '900380', '903122', '903123', '904091', '901702', '901703', '900359', '900365',
+      '900371', '900377', '900573', '900579', '900585', '901981', '405982', '405964', '405981', '405986',
+      '405987', '405899', '405979', '405896', '405897', '405898', '405980', '405985', '405974', '405976',
+      '405263', '405961', '405264', '405954', '405959', '405962', '405972', '405955', '405960', '405973',
+      '405999', '903231', '903232', '902322', '902824', '902828', '902830', '902826', '128465', '143690',
+      '078023', '078025', '142481', '161731', '142478', '169260', '171611', '142480', '197197', '197203',
+      '197065', '197064', '227954', '227956', '171705', '161749', '169345', '169344', '143363', '143364',
+      '097457', '178293', '144374', '248637', '114824', '226627'
+    ];
+
+    // Materiais considerados no cálculo de Meta total PRAYA
+    const MATERIAIS_PRAYA = [
+      '418502', '419448', '634957', '688013', '418501', '631974', '905451', '679759'
+    ];
+
+    // Materiais considerados no cálculo de Meta Total RGB HL (soma de Meta CIA)
+    const MATERIAIS_RGB_HL = [
+      '904781', '904941', '905163', '904507', '903489', '904502', '904213', '903486', '903482', '901133',
+      '900090'
+    ];
+
     // Todas as revendas disponíveis no sistema
     const revendasCatalogo = [
       { id: '10', nome: '10 - Volume CF' },
@@ -221,6 +327,66 @@
       { id: '50', nome: '50 - Volume ITA' },
       { id: '60', nome: '60 - Volume JM' }
     ];
+
+    function normalizarCodigoMaterial(codigo) {
+      return String(codigo || '').trim().replace(/^0+/, '');
+    }
+
+    function somarCampoPorMateriais(produtos, listaMateriais, campo) {
+      const materiaisSet = new Set(listaMateriais.map(normalizarCodigoMaterial));
+      return produtos.reduce((acc, prod) => {
+        const codLimpo = normalizarCodigoMaterial(prod.Material);
+        if (materiaisSet.has(codLimpo)) {
+          return acc + Math.round(parseFloat(prod[campo] || 0));
+        }
+        return acc;
+      }, 0);
+    }
+
+    function somarTodosItensPorCampo(produtos, campo) {
+      return produtos.reduce((acc, prod) => {
+        return acc + Math.round(parseFloat(prod[campo] || 0));
+      }, 0);
+    }
+
+    function atualizarTotaisRevenda(produtos = []) {
+      const totalLongNeck = somarCampoPorMateriais(produtos, MATERIAIS_LONG_NECK, 'umb_arredondado');
+      const totalCraft = somarCampoPorMateriais(produtos, MATERIAIS_CRAFT, 'umb_arredondado');
+      const totalNab = somarCampoPorMateriais(produtos, MATERIAIS_NAB, 'umb_arredondado');
+      const totalPraya = somarCampoPorMateriais(produtos, MATERIAIS_PRAYA, 'umb_arredondado');
+      const totalRgbHl = somarCampoPorMateriais(produtos, MATERIAIS_RGB_HL, 'Meta_Total');
+      const totalMetaHl = somarTodosItensPorCampo(produtos, 'Meta_Total');
+
+      const elLongNeck = document.getElementById('val-meta-long-neck');
+      if (elLongNeck) {
+        elLongNeck.innerText = totalLongNeck.toLocaleString('pt-BR');
+      }
+
+      const elCraft = document.getElementById('val-meta-craft');
+      if (elCraft) {
+        elCraft.innerText = totalCraft.toLocaleString('pt-BR');
+      }
+
+      const elNab = document.getElementById('val-meta-nab');
+      if (elNab) {
+        elNab.innerText = totalNab.toLocaleString('pt-BR');
+      }
+
+      const elPraya = document.getElementById('val-meta-praya');
+      if (elPraya) {
+        elPraya.innerText = totalPraya.toLocaleString('pt-BR');
+      }
+
+      const elRgbHl = document.getElementById('val-meta-rgb-hl');
+      if (elRgbHl) {
+        elRgbHl.innerText = totalRgbHl.toLocaleString('pt-BR');
+      }
+
+      const elTotalMetaHl = document.getElementById('val-total-meta-hl');
+      if (elTotalMetaHl) {
+        elTotalMetaHl.innerText = totalMetaHl.toLocaleString('pt-BR');
+      }
+    }
 
     async function carregarLayout() {
       try {
@@ -328,6 +494,8 @@
     }
 
     async function carregarMetas(revenda) {
+      document.getElementById('totaisRevendaGrid').style.display = 'grid';
+      atualizarTotaisRevenda([]);
       document.getElementById('loading').style.display = 'block';
       document.getElementById('tableContainer').style.display = 'none';
       document.getElementById('actionsContainer').style.display = 'none';
@@ -359,6 +527,7 @@
       tbody.innerHTML = '';
 
       const { vendedores, produtos } = data;
+      atualizarTotaisRevenda(produtos);
 
       let headerHTML = `
         <tr>
@@ -489,6 +658,7 @@
       document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
       btnElement.classList.add('active');
 
+      document.getElementById('totaisRevendaGrid').style.display = 'none';
       document.getElementById('tableContainer').style.display = 'none';
       document.getElementById('actionsContainer').style.display = 'none';
       document.getElementById('loading').style.display = 'block';
@@ -560,6 +730,7 @@
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      URL.revokeObjectURL(url);
     }
 
     async function salvarMetas() {
