@@ -106,7 +106,6 @@
       gap: 8px;
     }
 
-    /* Grids corrigidas para fixar 2 ou 3 colunas lado a lado */
     .import-grid-2 {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
@@ -126,6 +125,7 @@
     }
 
     .import-item {
+      position: relative;
       background: #f8f9fa;
       border: 1px solid #e9ecef;
       border-left: 4px solid #006633;
@@ -143,6 +143,7 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      padding-right: 26px;
     }
 
     .import-item-date {
@@ -155,6 +156,39 @@
       font-size: 12px;
       color: #888;
       font-style: italic;
+    }
+
+    .import-item-title,
+    .import-item-date,
+    .import-item-empty {
+      padding-right: 28px;
+    }
+
+    /* Botão discreto de download sem alterar altura ou espaçamento do card */
+    .btn-download-item {
+      position: absolute;
+      top: 50px;
+      right: 14px;
+      transform: translateY(-130%);
+      background: transparent;
+      border: none;
+      color: #006633;
+      cursor: pointer;
+      padding: 6px;
+      border-radius: 4px;
+      font-size: 14px;
+      line-height: 1;
+      transition: background-color 0.2s, color 0.2s;
+    }
+
+    .btn-download-item:hover:not(:disabled) {
+      background-color: #e8f5e9;
+      color: #004d26;
+    }
+
+    .btn-download-item:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
   </style>
 </head>
@@ -235,6 +269,9 @@
             <div id="dt-produtos" class="import-item-empty">Carregando...</div>
           </div>
           <div class="import-item">
+            <button type="button" id="btnDownloadHistorico" class="btn-download-item" title="Baixar Base Histórica filtrada por revenda" onclick="baixarBaseHistorica()">
+              <i class="fa-solid fa-download"></i>
+            </button>
             <div class="import-item-title"><i class="fa-solid fa-history"></i> Base Histórica</div>
             <div id="dt-historico" class="import-item-empty">Carregando...</div>
           </div>
@@ -274,7 +311,7 @@
           try {
             const parsed = JSON.parse(usuarioData);
             const usuario = parsed.usuario || parsed;
-            
+
             const funcao = (usuario.funcao || '').trim().toLowerCase();
             if (funcao) {
               document.body.classList.add(`user-${funcao}`);
@@ -294,7 +331,7 @@
         const resHeader = await fetch('Layout/Cabecalho/header.html');
         if (resHeader.ok) {
           document.getElementById('header-container').innerHTML = await resHeader.text();
-          
+
           const usuarioData = localStorage.getItem('usuarioLogado');
           if (usuarioData) {
             const parsed = JSON.parse(usuarioData);
@@ -345,6 +382,60 @@
         console.error('Erro ao carregar datas de importação:', err);
       }
     }
+
+    async function baixarBaseHistorica() {
+  const btn = document.getElementById('btnDownloadHistorico');
+  const usuarioData = localStorage.getItem('usuarioLogado');
+
+  let funcao = '';
+  let revenda = 'TODAS';
+
+  if (usuarioData) {
+    try {
+      const parsed = JSON.parse(usuarioData);
+      const usuario = parsed.usuario || parsed;
+      funcao = usuario.funcao || '';
+      revenda = usuario.revenda || 'TODAS';
+    } catch (e) {
+      console.error('Erro ao ler dados do usuário para download:', e);
+    }
+  }
+
+  if (btn) btn.disabled = true;
+
+  try {
+    const params = new URLSearchParams({ funcao, revenda });
+    const res = await fetch(`/api/import/historico/exportar?${params.toString()}`);
+
+    if (!res.ok) {
+      const textoErro = await res.text();
+      let mensagem = 'Erro ao gerar o arquivo da base histórica.';
+      try {
+        const erroJson = JSON.parse(textoErro);
+        if (erroJson?.message) mensagem = erroJson.message;
+      } catch (_) {
+        if (textoErro) mensagem = textoErro;
+      }
+      alert(mensagem);
+      return;
+    }
+
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'base_historica.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error('Erro ao baixar base histórica:', err);
+    alert('Não foi possível conectar ao servidor para baixar o arquivo.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 
     function handleLogout() {
       localStorage.removeItem('usuarioLogado');

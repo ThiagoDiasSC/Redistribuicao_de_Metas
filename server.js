@@ -207,6 +207,67 @@ app.get('/api/import/ultimas-datas', async (req, res) => {
   }
 });
 
+// Exportação da Base Histórica filtrada por revenda via código do cliente e Gerente(1)
+app.get('/api/import/historico/exportar', async (req, res) => {
+  let client;
+  try {
+    const funcao = (req.query.funcao || '').trim();
+    const revendaStr = (req.query.revenda || req.query.gerente || 'TODAS').trim();
+
+    const acessoGeral = funcao === 'Administrador' || revendaStr.toUpperCase().includes('TODAS');
+    const revendasPermitidas = acessoGeral
+      ? []
+      : revendaStr.split(',').map(r => r.trim()).filter(Boolean);
+
+    if (!acessoGeral && revendasPermitidas.length === 0) {
+      return res.status(403).json({ success: false, message: 'Nenhuma revenda autorizada para este usuário.' });
+    }
+
+    client = await pool.connect();
+
+    let query = `
+      SELECT h.*
+      FROM public."MG_Base_Hist" h
+      INNER JOIN public."MG_Base_Cli" c
+        ON TRIM(c."Cod_Completo") = TRIM(h."Codigo_Cliente")
+    `;
+    const params = [];
+
+    if (!acessoGeral) {
+      query += ` WHERE TRIM(CAST(c."Gerente(1)" AS TEXT)) = ANY($1::text[])`;
+      params.push(revendasPermitidas);
+    }
+
+    const result = await client.query(query, params);
+    const rows = result.rows || [];
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Nenhum registro encontrado para a revenda vinculada.' });
+    }
+
+    const headers = Object.keys(rows[0]);
+    const linhasCsv = [
+      headers.join(';'),
+      ...rows.map(row =>
+        headers.map(col => {
+          const val = row[col] === null || row[col] === undefined ? '' : String(row[col]);
+          return `"${val.replace(/"/g, '""')}"`;
+        }).join(';')
+      )
+    ];
+
+    const csvContent = '\uFEFF' + linhasCsv.join('\r\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="base_historica.csv"');
+    return res.send(csvContent);
+  } catch (error) {
+    console.error('Erro ao exportar base histórica:', error);
+    return res.status(500).json({ success: false, message: 'Erro ao exportar base histórica: ' + error.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
 app.post('/api/login', async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ success: false, message: 'E-mail e senha são obrigatórios.' });
