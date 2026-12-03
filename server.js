@@ -226,7 +226,20 @@ app.get('/api/import/historico/exportar', async (req, res) => {
     client = await pool.connect();
 
     let query = `
-      SELECT h.*
+      SELECT
+        h."Codigo_Cliente",
+        c."Vend(1)" AS "Vendedor",
+        h."Codigo_Produto",
+        h."Descricao_Produto",
+        h."Mes_01",
+        h."Mes_02",
+        h."Mes_03",
+        h."Mes_04",
+        h."Mes_05",
+        h."Mes_06",
+        h."Media",
+        h."Maximo",
+        h."Media_Media"
       FROM public."MG_Base_Hist" h
       INNER JOIN public."MG_Base_Cli" c
         ON TRIM(c."Cod_Completo") = TRIM(h."Codigo_Cliente")
