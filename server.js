@@ -50,6 +50,7 @@ const MAPA_REVENDA_CLIENTECIA = {
   '30': '220611',
   '40': '220612',
   '50': '221394',
+  '50-DI': '221394_DI',
   '60': '224209'
 };
 
@@ -58,9 +59,27 @@ const MAPA_REVENDA_VENDEDORES = {
   '20': ['251', '252', '253', '254', '255', '256'],
   '30': ['301', '302', '303', '304', '305', '306', '341', '342', '343'],
   '40': ['401', '402', '403', '404', '405', '406', '407', '408', '409'],
-  '50': ['501', '502', '503', '504', '505', '506', '521', '522', '523', '524'],
+  '50': ['501', '502', '503', '504', '505', '506'],
+  '50-DI': ['521', '522', '523', '524'],
   '60': ['601', '602', '603', '604', '641', '642', '643']
 };
+
+function normalizarCodigoRevenda(codRevenda) {
+  const limpo = String(codRevenda || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (
+    limpo === '50_DI' ||
+    limpo === '50-DI' ||
+    limpo === '50DI' ||
+    limpo.includes('50-VOLUMEDI') ||
+    limpo.includes('50VOLUMEDI')
+  ) {
+    return '50-DI';
+  }
+  if (limpo === '50' || limpo.includes('50-VOLUMEITA') || limpo.includes('50VOLUMEITA')) {
+    return '50';
+  }
+  return ['10', '20', '30', '40', '50', '50-DI', '60'].includes(limpo) ? limpo : '10';
+}
 
 function gerarCodCompleto(regiao, numero) {
   const regClean = String(regiao || '').replace(/\D/g, '').padStart(4, '0');
@@ -1054,9 +1073,11 @@ app.post('/api/import/metas-cia-cobertura', upload.single('file'), async (req, r
 
 // 6. CONSULTA DE METAS: Distribuição Proporcional
 app.get('/api/metas/volume', async (req, res) => {
-  const codRevenda = req.query.revenda || '10';
-  const clienteCia = MAPA_REVENDA_CLIENTECIA[codRevenda] || '208490';
+  const codRevenda = normalizarCodigoRevenda(req.query.revenda || '10');
+  const clienteCia = MAPA_REVENDA_CLIENTECIA[codRevenda] || MAPA_REVENDA_CLIENTECIA['10'];
   const listaVendedores = MAPA_REVENDA_VENDEDORES[codRevenda] || MAPA_REVENDA_VENDEDORES['10'];
+
+  console.log(`[GET /api/metas/volume] revenda=${codRevenda} | clienteCia=${clienteCia}`);
 
   let client;
 
@@ -1214,7 +1235,8 @@ app.get('/api/metas/volume', async (req, res) => {
 
 // 7. SALVAR DISTRIBUIÇÃO DE METAS
 app.post('/api/metas/volume/salvar', async (req, res) => {
-  const { revenda, distribuicao } = req.body; 
+  const revenda = normalizarCodigoRevenda(req.body.revenda);
+  const { distribuicao } = req.body;
   let client;
   try {
     client = await pool.connect();
@@ -1260,7 +1282,7 @@ app.get('/api/metas/volume/exportar', async (req, res) => {
     const ano = req.query.ano || anoVigente;
     const mes = req.query.mes ? String(req.query.mes).padStart(2, '0') : mesVigente;
 
-    const todasRevendas = ['10', '20', '30', '40', '50', '60'];
+    const todasRevendas = ['10', '20', '30', '40', '50', '50-DI', '60'];
     let todosVendedores = [];
     todasRevendas.forEach(rev => {
       if (MAPA_REVENDA_VENDEDORES[rev]) {
@@ -1268,13 +1290,20 @@ app.get('/api/metas/volume/exportar', async (req, res) => {
       }
     });
 
+    todosVendedores = [...new Set(todosVendedores)];
     todosVendedores.sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
 
     const queryProdutos = await client.query(`
       SELECT 
         TRIM(m."Material") AS "Material",
+        COALESCE(
+          NULLIF(TRIM(MAX(p."Codigo Companhia")), ''),
+          TRIM(m."Material")
+        ) AS "Codigo_Cia",
         ROUND(SUM(m."Meta")) AS "Meta_Total"
       FROM public."MG_Meta_Vol_Cia" m
+      LEFT JOIN public."MG_Base_Prod" p
+        ON LTRIM(TRIM(p."Reduzido"), '0') = LTRIM(TRIM(m."Material"), '0')
       WHERE m."Meta" IS NOT NULL AND m."Meta" > 0
       GROUP BY TRIM(m."Material")
       HAVING SUM(m."Meta") > 0
@@ -1288,7 +1317,7 @@ app.get('/api/metas/volume/exportar', async (req, res) => {
 
     const salvasMap = {};
     querySalvas.rows.forEach(r => {
-      const mat = String(r.Material).trim();
+      const mat = String(r.Material).trim().replace(/^0+/, '');
       const vend = String(r.Vendedor).trim();
       salvasMap[`${mat}_${vend}`] = Math.round(parseFloat(r.Volume || 0));
     });
@@ -1301,18 +1330,26 @@ app.get('/api/metas/volume/exportar', async (req, res) => {
       const vendPadrao = vendClean.padStart(3, '0');
 
       queryProdutos.rows.forEach(prod => {
-        const matClean = String(prod.Material).trim();
-        const materialPadrao = matClean.padStart(6, '0');
+        const matClean = String(prod.Material || '').trim();
+        const matSemZero = matClean.replace(/^0+/, '');
+        const codCiaLimpo = String(prod.Codigo_Cia || matClean).trim();
+        const materialPadrao = codCiaLimpo.padStart(6, '0');
         const metaCia = Math.round(parseFloat(prod.Meta_Total || 0));
 
         if (metaCia > 0) {
-          const metaVend = salvasMap[`${matClean}_${vendClean}`] !== undefined 
-            ? salvasMap[`${matClean}_${vendClean}`] 
+          const metaVend = salvasMap[`${matSemZero}_${vendClean}`] !== undefined
+            ? salvasMap[`${matSemZero}_${vendClean}`]
             : 0;
 
           exportRows.push({
-            ano, mes, vendedor: vendPadrao, material: materialPadrao,
-            metaVendedor: metaVend, campo5: 0, campo6: 0, metaCia: metaCia,
+            ano,
+            mes,
+            vendedor: vendPadrao,
+            material: materialPadrao,
+            metaVendedor: metaVend,
+            campo5: 0,
+            campo6: 0,
+            metaCia: metaCia,
             linhaFormatada: `${ano};${mes};${vendPadrao};${materialPadrao};${metaVend};0;0;${metaCia};";"`
           });
         }
@@ -1323,8 +1360,13 @@ app.get('/api/metas/volume/exportar', async (req, res) => {
     const nomeArquivo = `Meta_Vol_${ano}_${mes}.csv`;
 
     return res.json({
-      success: true, ano, mes, nomeArquivo,
-      totalRegistros: exportRows.length, dados: exportRows, csvText: csvContent
+      success: true,
+      ano,
+      mes,
+      nomeArquivo,
+      totalRegistros: exportRows.length,
+      dados: exportRows,
+      csvText: csvContent
     });
 
   } catch (error) {
