@@ -64,6 +64,11 @@ const MAPA_REVENDA_VENDEDORES = {
   '60': ['601', '602', '603', '604', '641', '642', '643']
 };
 
+const LIMITES_REVENDA_POR_FUNCAO = {
+  Supervisor: 1,
+  Gerente: 2
+};
+
 function normalizarCodigoRevenda(codRevenda) {
   const limpo = String(codRevenda || '').trim().toUpperCase().replace(/\s+/g, '');
   if (
@@ -79,6 +84,80 @@ function normalizarCodigoRevenda(codRevenda) {
     return '50';
   }
   return ['10', '20', '30', '40', '50', '50-DI', '60'].includes(limpo) ? limpo : '10';
+}
+
+// Aplica a regra de exceção: sempre que '50' estiver selecionada, '50-DI' entra junto automaticamente
+function normalizarListaRevendasUsuario(revendaInput) {
+  const rawStr = Array.isArray(revendaInput)
+    ? revendaInput.join(',')
+    : String(revendaInput || '').trim();
+
+  if (!rawStr) return 'TODAS';
+  if (rawStr.toUpperCase().includes('TODAS')) return 'TODAS';
+
+  const itens = rawStr
+    .split(',')
+    .map(r => r.trim())
+    .filter(Boolean)
+    .map(r => {
+      const upper = r.toUpperCase().replace(/\s+/g, '');
+      if (upper === '50_DI' || upper === '50-DI' || upper === '50DI' || upper.includes('50-VOLUMEDI')) return '50-DI';
+      if (upper === '50' || upper.includes('50-VOLUMEITA')) return '50';
+      return r;
+    });
+
+  const setRevendas = new Set(itens);
+
+  if (setRevendas.has('50')) {
+    setRevendas.add('50-DI');
+  } else {
+    setRevendas.delete('50-DI');
+  }
+
+  return Array.from(setRevendas).join(',');
+}
+
+// Valida o limite de revendas por função considerando 50 + 50-DI como 1 única revenda
+function validarRevendasUsuario(funcao, revendaInput) {
+  const revendaNormalizada = normalizarListaRevendasUsuario(revendaInput);
+  const limite = LIMITES_REVENDA_POR_FUNCAO[funcao];
+
+  if (!limite) {
+    return { valido: true, revendaNormalizada };
+  }
+
+  if (revendaNormalizada === 'TODAS') {
+    return {
+      valido: false,
+      message: `${funcao} não pode ter acesso a TODAS as revendas. Máximo permitido: ${limite}.`
+    };
+  }
+
+  const lista = revendaNormalizada.split(',').map(r => r.trim()).filter(Boolean);
+
+  if (lista.length === 0) {
+    return {
+      valido: false,
+      message: `Selecione ao menos uma revenda para ${funcao}.`
+    };
+  }
+
+  // O par '50' e '50-DI' conta como 1 única revenda
+  let quantidadeContabilizada = 0;
+  if (lista.includes('50')) {
+    quantidadeContabilizada += 1;
+  }
+  const demaisRevendas = lista.filter(r => r !== '50' && r !== '50-DI');
+  quantidadeContabilizada += demaisRevendas.length;
+
+  if (quantidadeContabilizada > limite) {
+    return {
+      valido: false,
+      message: `${funcao} pode ter no máximo ${limite} revenda(s) vinculada(s) (50 - Volume ITA e 50 - Volume DI contam juntas como 1).`
+    };
+  }
+
+  return { valido: true, revendaNormalizada };
 }
 
 function gerarCodCompleto(regiao, numero) {
@@ -113,12 +192,13 @@ async function inicializarTabelaUsuarios() {
         "email" VARCHAR(150) UNIQUE NOT NULL,
         "senha" VARCHAR(255) NOT NULL,
         "funcao" VARCHAR(50) NOT NULL,
-        "revenda" VARCHAR(20),
+        "revenda" VARCHAR(50),
         "cod_vendedor" VARCHAR(20),
         "ativo" BOOLEAN DEFAULT TRUE,
         "created_at" TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await client.query(`ALTER TABLE public."MG_Usuarios" ALTER COLUMN "revenda" TYPE VARCHAR(50);`);
   } catch (err) {
     console.error('Erro ao inicializar tabela MG_Usuarios:', err);
   } finally {
@@ -236,7 +316,11 @@ app.get('/api/import/historico/exportar', async (req, res) => {
     const acessoGeral = funcao === 'Administrador' || revendaStr.toUpperCase().includes('TODAS');
     const revendasPermitidas = acessoGeral
       ? []
-      : revendaStr.split(',').map(r => r.trim()).filter(Boolean);
+      : revendaStr
+          .split(',')
+          .map(r => r.trim())
+          .filter(Boolean)
+          .map(r => (r.toUpperCase() === '50-DI' || r.toUpperCase() === '50_DI' ? '50' : r));
 
     if (!acessoGeral && revendasPermitidas.length === 0) {
       return res.status(403).json({ success: false, message: 'Nenhuma revenda autorizada para este usuário.' });
@@ -267,7 +351,7 @@ app.get('/api/import/historico/exportar', async (req, res) => {
 
     if (!acessoGeral) {
       query += ` WHERE TRIM(CAST(c."Gerente(1)" AS TEXT)) = ANY($1::text[])`;
-      params.push(revendasPermitidas);
+      params.push([...new Set(revendasPermitidas)]);
     }
 
     const result = await client.query(query, params);
@@ -318,6 +402,8 @@ app.post('/api/login', async (req, res) => {
     if (!usuario.ativo) return res.status(403).json({ success: false, message: 'Conta inativa.' });
     if (usuario.senha !== password) return res.status(401).json({ success: false, message: 'E-mail ou senha incorretos.' });
 
+    const revendaNormalizada = normalizarListaRevendasUsuario(usuario.revenda);
+
     return res.json({
       success: true,
       message: 'Bem-vindo ao sistema!',
@@ -326,7 +412,7 @@ app.post('/api/login', async (req, res) => {
         nome: usuario.nome,
         email: usuario.email,
         funcao: usuario.funcao,
-        revenda: usuario.revenda,
+        revenda: revendaNormalizada,
         cod_vendedor: usuario.cod_vendedor
       }
     });
@@ -342,7 +428,11 @@ app.get('/api/usuarios', async (req, res) => {
   try {
     client = await pool.connect();
     const result = await client.query('SELECT "id", "nome", "email", "funcao", "revenda", "cod_vendedor", "ativo", "created_at" FROM public."MG_Usuarios" ORDER BY "id" ASC;');
-    return res.json({ success: true, usuarios: result.rows });
+    const usuarios = result.rows.map(u => ({
+      ...u,
+      revenda: normalizarListaRevendasUsuario(u.revenda)
+    }));
+    return res.json({ success: true, usuarios });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   } finally {
@@ -354,6 +444,11 @@ app.post('/api/usuarios', async (req, res) => {
   const { nome, email, senha, funcao, revenda, cod_vendedor, ativo } = req.body;
   if (!nome || !email || !senha || !funcao) return res.status(400).json({ success: false, message: 'Campos obrigatórios ausentes.' });
 
+  const validacao = validarRevendasUsuario(funcao.trim(), revenda || 'TODAS');
+  if (!validacao.valido) {
+    return res.status(400).json({ success: false, message: validacao.message });
+  }
+
   let client;
   try {
     client = await pool.connect();
@@ -364,7 +459,7 @@ app.post('/api/usuarios', async (req, res) => {
       INSERT INTO public."MG_Usuarios" ("nome", "email", "senha", "funcao", "revenda", "cod_vendedor", "ativo")
       VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING "id", "nome", "email", "funcao", "revenda", "cod_vendedor", "ativo";
-    `, [nome.trim(), email.trim().toLowerCase(), senha, funcao, revenda || 'TODAS', cod_vendedor || null, ativo !== undefined ? ativo : true]);
+    `, [nome.trim(), email.trim().toLowerCase(), senha, funcao.trim(), validacao.revendaNormalizada, cod_vendedor || null, ativo !== undefined ? ativo : true]);
 
     return res.json({ success: true, message: 'Usuário cadastrado!', usuario: result.rows[0] });
   } catch (error) {
@@ -378,6 +473,11 @@ app.put('/api/usuarios/:id', async (req, res) => {
   const { id } = req.params;
   const { nome, email, senha, funcao, revenda, cod_vendedor, ativo } = req.body;
 
+  const validacao = validarRevendasUsuario((funcao || '').trim(), revenda || 'TODAS');
+  if (!validacao.valido) {
+    return res.status(400).json({ success: false, message: validacao.message });
+  }
+
   let client;
   try {
     client = await pool.connect();
@@ -386,8 +486,8 @@ app.put('/api/usuarios/:id', async (req, res) => {
       : 'UPDATE public."MG_Usuarios" SET "nome"=$1, "email"=$2, "funcao"=$3, "revenda"=$4, "cod_vendedor"=$5, "ativo"=$6 WHERE "id"=$7;';
 
     let queryParams = senha && senha.trim() !== ''
-      ? [nome.trim(), email.trim().toLowerCase(), senha, funcao, revenda || 'TODAS', cod_vendedor || null, ativo, id]
-      : [nome.trim(), email.trim().toLowerCase(), funcao, revenda || 'TODAS', cod_vendedor || null, ativo, id];
+      ? [nome.trim(), email.trim().toLowerCase(), senha, funcao.trim(), validacao.revendaNormalizada, cod_vendedor || null, ativo, id]
+      : [nome.trim(), email.trim().toLowerCase(), funcao.trim(), validacao.revendaNormalizada, cod_vendedor || null, ativo, id];
 
     await client.query(queryText, queryParams);
     return res.json({ success: true, message: 'Usuário atualizado!' });
